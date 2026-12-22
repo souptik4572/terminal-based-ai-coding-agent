@@ -68,14 +68,14 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## Status
 
-Python project managed with uv. Dependencies are declared, but there is no source code or entry point yet. `SPEC.md` is the source of truth for what to build. No linter or test runner has been chosen; when one is added, document its commands below (including how to run a single test).
+Python project managed with uv. Phase 1 of `SPEC.md` (Ollama) is implemented; OpenAI and Anthropic are not. `SPEC.md` is the source of truth for what to build. No linter or test runner has been chosen; when one is added, document its commands below (including how to run a single test).
 
 ## Commands
 
 ```bash
 uv sync                 # install locked dependencies into .venv
 uv add <package>        # add a dependency (updates pyproject.toml and uv.lock)
-uv run python <file>    # run a script in the project environment
+uv run agent.py         # start the agent; it works in workpad/ (git-ignored)
 ```
 
 `.python-version` pins 3.14 for local development; `pyproject.toml` supports 3.13 and up, so avoid 3.14-only features.
@@ -92,11 +92,19 @@ A terminal-only AI coding agent (no GUI) that scaffolds full-stack projects, edi
 
 Providers are rolled out in order: Ollama (local), then OpenAI, then Anthropic.
 
+## Code layout
+
+`agent.py` holds the agent loop, history trimming and the terminal prompt. It imports `config.py` (settings, limits, colours), `prompt.py` (system prompt), `provider.py` and `tools.py`.
+
+- **Adding a provider:** write a function with the signature documented at the top of `provider.py`, translate to and from the message format described there, and register it in `PROVIDERS`.
+- **Adding a tool:** write a function in `tools.py` and add it to `TOOLS` with its schema. Raise `ValueError` to report a problem back to the model.
+- File tools cannot leave `workpad/`. Shell commands only start there and are not sandboxed, which is why `run_command` asks for approval.
+
 ## Configuration
 
-`.env` is loaded at startup. `AI_PROVIDER` (`ollama` | `openai` | `anthropic`) selects the adapter and `AI_MODEL` selects the model. Provider-specific variables are `OLLAMA_BASE_URL`, `OPENAI_API_KEY`, and `ANTHROPIC_API_KEY`. The spec also requires a committed `.env.example` documenting all of these.
+`.env` is loaded at startup. `AI_PROVIDER` (`ollama` | `openai` | `anthropic`) selects the adapter and `AI_MODEL` selects the model (default `qwen3.5:9b`). `AI_CONTEXT_TOKENS` sets the context window (default 16384). Provider-specific variables are `OLLAMA_BASE_URL`, `OPENAI_API_KEY`, and `ANTHROPIC_API_KEY`. The spec also requires a committed `.env.example` documenting all of these.
 
 ## Gotchas
 
-- The only LLM dependency is the `openai` SDK. It can also talk to Ollama, but through Ollama's OpenAI-compatible API under `/v1`; the spec's `OLLAMA_BASE_URL` (`http://localhost:11434`) does not include that path.
+- The Ollama adapter uses the native `/api/chat`, not the `openai` SDK. Ollama's `/v1` endpoint ignores `num_ctx` and loaded the model with only 4096 tokens of context. The `openai` dependency is for Phase 2.
 - `.gitignore` excludes `*.log`, `lib/`, `build/`, and `dist/`. The spec's demo logs/transcript deliverable needs another extension (e.g. `.md`), and source code should not go in a directory with one of those names.
