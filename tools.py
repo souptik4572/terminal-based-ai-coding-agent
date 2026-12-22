@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 
+import guardrail
 from config import COMMAND_TIMEOUT, CYAN, DIM, MAX_OUTPUT_CHARS, RED, RESET, ROOT, WORKPAD, log
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next"}
@@ -77,6 +78,8 @@ DECLINED = "The user declined to run this command."
 
 def run_command(command):
     global auto_approve
+    if reason := guardrail.check(command):
+        raise ValueError(f"Blocked by guardrail: this command {reason}. Do not try it another way.")
     if not auto_approve:
         answer = input("  Run this command? [y]es / [N]o / [a]lways this session: ").strip().lower()
         auto_approve = answer in ("a", "always")

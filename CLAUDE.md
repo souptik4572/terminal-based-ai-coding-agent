@@ -94,13 +94,14 @@ Providers are rolled out in order: Ollama (local), then OpenAI, then Anthropic.
 
 ## Code layout
 
-`agent.py` holds the agent loop, history trimming and the terminal prompt. It imports `config.py` (settings, limits, colours), `prompt.py` (system prompt), `provider.py` and `tools.py`.
+`agent.py` holds the agent loop, history trimming and the terminal prompt. It imports `config.py` (settings, limits, colours), `prompt.py` (system prompt), `provider.py` and `tools.py`, which uses `guardrail.py`.
 
 - **Adding a provider:** write a function with the signature documented at the top of `provider.py`, translate to and from the message format described there, and register it in `PROVIDERS`. `chat_online_provider()` serves both OpenAI (Responses API) and Claude (Messages API).
 - **Reasoning replay:** online replies are stored verbatim under `raw` and sent back unchanged. Any code that edits earlier messages, the system prompt or the tool list mid-session must also remove `raw` from every message, as `Agent.trim()` does; otherwise Claude returns a 400.
 - **Adding a tool:** write a function in `tools.py` and add it to `TOOLS` with its schema. Raise `ValueError` to report a problem back to the model.
 - **Tool logging:** `run_tool()` reports every call through `log_tool_call()`, which prints a one-line outcome and writes the full arguments and result to `agent.log`. Log calls that are skipped before `run_tool()` the same way.
 - File tools cannot leave `workpad/`. Shell commands only start there and are not sandboxed, which is why `run_command` asks for approval.
+- **Blocking commands:** `guardrail.py` lists forbidden shell patterns. `run_command` checks it before the approval question, so "always" cannot skip it. When adding a rule, check that ordinary commands (`npm install`, `rm -rf node_modules`) still pass.
 
 ## Configuration
 
