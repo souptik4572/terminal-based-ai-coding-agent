@@ -13,11 +13,17 @@ WORKPAD = ROOT / "workpad"
 CONFIG = {**dotenv_values(ROOT / ".env"), **os.environ}
 
 AI_PROVIDER = CONFIG.get("AI_PROVIDER") or "ollama"
-AI_MODEL = CONFIG.get("AI_MODEL") or "qwen3.5:9b"
+AI_MODEL = CONFIG.get("AI_MODEL") or {
+    "openai": "gpt-6.2-sol",
+    "anthropic": "claude-opus-5-6",
+}.get(AI_PROVIDER, "qwen3.5:9b")
 OLLAMA_BASE_URL = CONFIG.get("OLLAMA_BASE_URL") or "http://localhost:11434"
-CONTEXT_TOKENS = int(CONFIG.get("AI_CONTEXT_TOKENS") or 16384)
+OPENAI_API_KEY = CONFIG.get("OPENAI_API_KEY") or None
+ANTHROPIC_API_KEY = CONFIG.get("ANTHROPIC_API_KEY") or None
+CONTEXT_TOKENS = int(CONFIG.get("AI_CONTEXT_TOKENS") or (16384 if AI_PROVIDER == "ollama" else 200_000))
 
 MAX_STEPS = 50  # model calls per user prompt
+MAX_REPLY_TOKENS = 32000  # per Claude reply; the Anthropic API requires a limit
 MAX_OUTPUT_CHARS = 8000  # per tool result
 COMMAND_TIMEOUT = 300  # seconds
 RESPONSE_TIMEOUT = 600  # seconds of silence; Ollama sends nothing while it builds a tool call

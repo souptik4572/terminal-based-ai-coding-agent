@@ -68,7 +68,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## Status
 
-Python project managed with uv. Phase 1 of `SPEC.md` (Ollama) is implemented; OpenAI and Anthropic are not. `SPEC.md` is the source of truth for what to build. No linter or test runner has been chosen; when one is added, document its commands below (including how to run a single test).
+Python project managed with uv. Ollama, OpenAI and Anthropic are all implemented. `SPEC.md` is the source of truth for what to build. No linter or test runner has been chosen; when one is added, document its commands below (including how to run a single test).
 
 ## Commands
 
@@ -96,15 +96,16 @@ Providers are rolled out in order: Ollama (local), then OpenAI, then Anthropic.
 
 `agent.py` holds the agent loop, history trimming and the terminal prompt. It imports `config.py` (settings, limits, colours), `prompt.py` (system prompt), `provider.py` and `tools.py`.
 
-- **Adding a provider:** write a function with the signature documented at the top of `provider.py`, translate to and from the message format described there, and register it in `PROVIDERS`.
+- **Adding a provider:** write a function with the signature documented at the top of `provider.py`, translate to and from the message format described there, and register it in `PROVIDERS`. `chat_online_provider()` serves both OpenAI (Responses API) and Claude (Messages API).
+- **Reasoning replay:** online replies are stored verbatim under `raw` and sent back unchanged. Any code that edits earlier messages, the system prompt or the tool list mid-session must also remove `raw` from every message, as `Agent.trim()` does; otherwise Claude returns a 400.
 - **Adding a tool:** write a function in `tools.py` and add it to `TOOLS` with its schema. Raise `ValueError` to report a problem back to the model.
 - File tools cannot leave `workpad/`. Shell commands only start there and are not sandboxed, which is why `run_command` asks for approval.
 
 ## Configuration
 
-`.env` is loaded at startup. `AI_PROVIDER` (`ollama` | `openai` | `anthropic`) selects the adapter and `AI_MODEL` selects the model (default `qwen3.5:9b`). `AI_CONTEXT_TOKENS` sets the context window (default 16384). Provider-specific variables are `OLLAMA_BASE_URL`, `OPENAI_API_KEY`, and `ANTHROPIC_API_KEY`. The spec also requires a committed `.env.example` documenting all of these.
+`.env` is loaded at startup. `AI_PROVIDER` (`ollama` | `openai` | `anthropic`) selects the adapter and `AI_MODEL` selects the model (defaults per provider are in `config.py`). `AI_CONTEXT_TOKENS` sets the context window (default 16384 for Ollama, 200000 online). Provider-specific variables are `OLLAMA_BASE_URL`, `OPENAI_API_KEY`, and `ANTHROPIC_API_KEY`. The spec also requires a committed `.env.example` documenting all of these.
 
 ## Gotchas
 
-- The Ollama adapter uses the native `/api/chat`, not the `openai` SDK. Ollama's `/v1` endpoint ignores `num_ctx` and loaded the model with only 4096 tokens of context. The `openai` dependency is for Phase 2.
+- The Ollama adapter uses the native `/api/chat`, not the `openai` SDK. Ollama's `/v1` endpoint ignores `num_ctx` and loaded the model with only 4096 tokens of context.
 - `.gitignore` excludes `*.log`, `lib/`, `build/`, and `dist/`. The spec's demo logs/transcript deliverable needs another extension (e.g. `.md`), and source code should not go in a directory with one of those names.

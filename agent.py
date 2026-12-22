@@ -22,11 +22,12 @@ class Agent:
         being worked on. The latest user message and step are always kept.
         """
         def tokens():
-            return len(json.dumps(self.messages)) // 3  # rough, errs high
+            return len(json.dumps([m.get("raw") or m for m in self.messages])) // 3  # rough, errs high
 
         if tokens() < CONTEXT_TOKENS * 0.6:  # the rest is for the reply and tool schemas
             return
-        while tokens() > CONTEXT_TOKENS * 0.35:
+        # Claude also needs the first message after the system prompt to be from the user.
+        while tokens() > CONTEXT_TOKENS * 0.35 or self.messages[1]["role"] != "user":
             roles = [m["role"] for m in self.messages]
             latest_user = len(roles) - 1 - roles[::-1].index("user")
             start = 2 if latest_user == 1 else 1
@@ -41,6 +42,8 @@ class Agent:
                 self.dropped.append(f"user asked: {first['content'][:300]}")
             self.dropped += [describe(c)[:150] for c in first.get("tool_calls", [])]
             del self.messages[start:end]
+        for message in self.messages:
+            message.pop("raw", None)  # no longer valid once the history changes; see provider.py
         self.messages[0]["content"] = (
             SYSTEM_PROMPT + "\n\nEarlier steps, removed to save space (read files again if you need them):\n"
             + "\n".join(self.dropped[-40:])
@@ -54,7 +57,7 @@ class Agent:
             message, cut_off = self.chat(self.messages, schemas)
             self.messages.append(message)
             if cut_off:
-                print(f"{RED}[reply hit the context limit; asking the model to continue]{RESET}")
+                print(f"{RED}[reply hit the length limit; asking the model to continue]{RESET}")
             results = {}
             try:
                 for i, call in enumerate(message["tool_calls"]):
