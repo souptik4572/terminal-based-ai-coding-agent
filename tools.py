@@ -1,11 +1,14 @@
 """Tools the model can call, and their schemas."""
 
+import json
+import logging
 import os
 import signal
 import subprocess
 import tempfile
+import time
 
-from config import COMMAND_TIMEOUT, CYAN, DIM, MAX_OUTPUT_CHARS, RED, RESET, ROOT, WORKPAD
+from config import COMMAND_TIMEOUT, CYAN, DIM, MAX_OUTPUT_CHARS, RED, RESET, ROOT, WORKPAD, log
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next"}
 
@@ -69,6 +72,7 @@ def edit_file(path, old_text, new_text):
 
 
 auto_approve = False
+DECLINED = "The user declined to run this command."
 
 
 def run_command(command):
@@ -77,7 +81,7 @@ def run_command(command):
         answer = input("  Run this command? [y]es / [N]o / [a]lways this session: ").strip().lower()
         auto_approve = answer in ("a", "always")
         if not auto_approve and answer not in ("y", "yes"):
-            return "The user declined to run this command."
+            return DECLINED
 
     # Stops git from finding this repository when a project has none of its own.
     env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(ROOT)}
@@ -134,13 +138,36 @@ def describe(call):
     return f"{call['function']['name']} {arguments.get('command') or arguments.get('path') or ''}".strip()
 
 
+def log_tool_call(call, status, result, seconds=0.0):
+    """Show the outcome of a tool call in the terminal and record it in full in the log file."""
+    ok = status == "ok"
+    first_line = result.strip().split("\n")[0][:100]
+    print(f"{DIM if ok else RED}  [{status}, {seconds:.1f}s] {first_line}{RESET}")
+    function = call["function"]
+    log.log(
+        logging.INFO if ok else logging.WARNING,
+        "%s [%s, %.1fs] id=%s args=%s result=%s",
+        function["name"], status, seconds, call.get("id", ""),
+        json.dumps(function["arguments"], ensure_ascii=False), json.dumps(result, ensure_ascii=False),
+    )
+
+
 def run_tool(call):
     print(f"{CYAN}> {describe(call)}{RESET}")
     name = call["function"]["name"]
-    if name not in TOOLS:
-        return f"Error: unknown tool {name}"
+    start = time.monotonic()  # for run_command, this includes waiting for approval
+    status = "interrupted"  # stays if Ctrl+C or a crash ends the call
+    result = ""
     try:
-        return TOOLS[name][0](**call["function"]["arguments"])
+        if name not in TOOLS:
+            raise ValueError(f"unknown tool {name}")
+        result = TOOLS[name][0](**call["function"]["arguments"])
+        status = "ok"
+        if name == "run_command" and not result.startswith("[exit code 0]"):
+            status = "declined" if result == DECLINED else "failed"
     except (OSError, TypeError, ValueError) as e:
-        print(f"{RED}  {e}{RESET}")
-        return f"Error: {e}"
+        status = "error"
+        result = f"Error: {e}"
+    finally:
+        log_tool_call(call, status, result, time.monotonic() - start)
+    return result

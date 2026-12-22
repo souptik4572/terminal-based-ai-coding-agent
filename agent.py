@@ -3,10 +3,10 @@
 import json
 import readline  # noqa: F401  (gives input() line editing and history)
 
-from config import AI_MODEL, AI_PROVIDER, CONTEXT_TOKENS, MAX_STEPS, RED, RESET, WORKPAD
+from config import AI_MODEL, AI_PROVIDER, CONTEXT_TOKENS, LOG_FILE, MAX_STEPS, RED, RESET, WORKPAD
 from prompt import SYSTEM_PROMPT
 from provider import PROVIDERS, ProviderError
-from tools import TOOLS, describe, run_tool
+from tools import TOOLS, describe, log_tool_call, run_tool
 
 
 class Agent:
@@ -65,6 +65,8 @@ class Agent:
             finally:
                 # Every call needs a result, even if Ctrl+C stopped it.
                 for i, call in enumerate(message["tool_calls"]):
+                    if i > len(results):  # the interrupted call itself is already logged
+                        log_tool_call(call, "not run", "Interrupted by the user.")
                     self.messages.append({
                         "role": "tool",
                         "tool_call_id": call.get("id", ""),
@@ -87,6 +89,7 @@ def main():
     WORKPAD.mkdir(exist_ok=True)
     agent = Agent(PROVIDERS[AI_PROVIDER])
     print(f"Coding agent using {AI_PROVIDER}/{AI_MODEL} in {WORKPAD}")
+    print(f"Tool calls are logged to {LOG_FILE}")
     print("Ctrl+C stops the current task. Type 'exit' to quit.")
     while True:
         try:

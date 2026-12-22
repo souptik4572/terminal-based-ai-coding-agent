@@ -99,6 +99,7 @@ Providers are rolled out in order: Ollama (local), then OpenAI, then Anthropic.
 - **Adding a provider:** write a function with the signature documented at the top of `provider.py`, translate to and from the message format described there, and register it in `PROVIDERS`. `chat_online_provider()` serves both OpenAI (Responses API) and Claude (Messages API).
 - **Reasoning replay:** online replies are stored verbatim under `raw` and sent back unchanged. Any code that edits earlier messages, the system prompt or the tool list mid-session must also remove `raw` from every message, as `Agent.trim()` does; otherwise Claude returns a 400.
 - **Adding a tool:** write a function in `tools.py` and add it to `TOOLS` with its schema. Raise `ValueError` to report a problem back to the model.
+- **Tool logging:** `run_tool()` reports every call through `log_tool_call()`, which prints a one-line outcome and writes the full arguments and result to `agent.log`. Log calls that are skipped before `run_tool()` the same way.
 - File tools cannot leave `workpad/`. Shell commands only start there and are not sandboxed, which is why `run_command` asks for approval.
 
 ## Configuration

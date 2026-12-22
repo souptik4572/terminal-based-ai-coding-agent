@@ -33,7 +33,9 @@ from config import (
     OPENAI_API_KEY,
     RESET,
     RESPONSE_TIMEOUT,
+    log,
 )
+from tools import log_tool_call
 
 
 class ProviderError(Exception):
@@ -99,6 +101,8 @@ def chat_online_provider(messages, tools):
         print()
     if cut_off:
         # The last tool call may be incomplete, so keep only the text.
+        for tool_call in message["tool_calls"]:
+            log_tool_call(tool_call, "not run", "The reply was cut off.")
         message = {"role": "assistant", "content": message["content"], "tool_calls": []}
     return message, cut_off
 
@@ -165,8 +169,11 @@ def parse_arguments(text):
     try:
         arguments = json.loads(text)
     except ValueError:
+        arguments = None
+    if not isinstance(arguments, dict):
+        log.warning("Invalid tool arguments from the model: %r", text)
         return {}
-    return arguments if isinstance(arguments, dict) else {}
+    return arguments
 
 
 def call_anthropic(messages, tools):
