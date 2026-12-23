@@ -68,46 +68,65 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## Status
 
-Python project managed with uv. Ollama, OpenAI and Anthropic are all implemented. `SPEC.md` is the source of truth for what to build. No linter or test runner has been chosen; when one is added, document its commands below (including how to run a single test).
+Python project managed with uv. `SPEC.md` is the source of truth for what to build. The agent and all three providers (Ollama, OpenAI, Anthropic) are implemented; the demo transcript (`SPEC.md` section 6) is still to do. `README.md` is the user guide. No linter or test runner has been chosen; when one is added, document its commands below (including how to run a single test).
 
 ## Commands
 
 ```bash
-uv sync                 # install locked dependencies into .venv
-uv add <package>        # add a dependency (updates pyproject.toml and uv.lock)
-uv run agent.py         # start the agent; it works in workpad/ (git-ignored)
+uv sync                       # install locked dependencies into .venv
+uv add <package>              # add a dependency (updates pyproject.toml and uv.lock)
+uv run agent.py               # start the agent in this folder, where it works in workpad/ (git-ignored)
+uv tool install --editable .  # add the coding-agent command, which works in the folder it is started from
+grep WARNING agent.log        # tool calls that failed, were blocked, declined or interrupted
 ```
 
-`.python-version` pins 3.14 for local development; `pyproject.toml` supports 3.13 and up, so avoid 3.14-only features.
+`coding-agent` runs the code in this folder, so edits apply the next time it starts. It has its own environment, so run the install command again after changing dependencies.
+
+`.python-version` pins 3.14 for local development; `pyproject.toml` supports 3.13 and up, and `coding-agent` may run on 3.13, so avoid 3.14-only features.
+
+Quick checks that don't call a model, so they cost nothing:
+
+```bash
+# Start and quit: catches import and config errors
+echo exit | uv run agent.py
+
+# Check a guardrail rule: prints why the command is blocked, or None if it is allowed
+uv run python -c 'import guardrail; print(guardrail.check("rm -rf node_modules"))'
+```
+
+To test the agent loop, give `Agent` a fake provider: any function `(messages, tools) -> (message, cut_off)` works. Tool calls it returns act on the real workspace, so start it in a temporary folder.
 
 ## What is being built
 
 A terminal-only AI coding agent (no GUI) that scaffolds full-stack projects, edits existing code, and runs shell commands across a multi-turn conversation.
 
-## Architecture required by the spec
+## Architecture
 
-- **Provider adapter layer:** one provider-agnostic interface that standardizes chat completions, streaming, and tool/function calling. The rest of the agent depends only on this interface. Switching providers must need only a `.env` change, never a code change.
-- **Tools exposed to the model:** file system operations (create directories, read, write/overwrite, list trees) and a shell runner that captures `stdout`/`stderr` so the agent can react to failures.
-- **Context manager:** keeps conversation history and scans relevant project files before edits, so follow-ups such as "Now add a login page" modify the right existing files.
+For each user prompt, `Agent.handle()` in `agent.py` calls the provider, runs the tool calls in its reply, adds their results to the history, and repeats until a reply has no tool calls or `MAX_STEPS` is reached. Before each call, `Agent.trim()` drops the oldest steps if the history is close to the context limit.
 
-Providers are rolled out in order: Ollama (local), then OpenAI, then Anthropic.
+Imports go one way: `agent.py` → `provider.py` → `tools.py` → `guardrail.py`. `config.py` holds settings, limits and colours. `prompt.py` holds the system prompt, which is also what makes the model read a project before editing it; no code enforces that. It ends with facts the model can't know or doesn't check, such as today's date and whether the workspace is empty. These are set once at startup, because the system prompt must not change during a session (see Reasoning replay).
 
-## Code layout
-
-`agent.py` holds the agent loop, history trimming and the terminal prompt. It imports `config.py` (settings, limits, colours), `prompt.py` (system prompt), `provider.py` and `tools.py`, which uses `guardrail.py`.
-
-- **Adding a provider:** write a function with the signature documented at the top of `provider.py`, translate to and from the message format described there, and register it in `PROVIDERS`. `chat_online_provider()` serves both OpenAI (Responses API) and Claude (Messages API).
+- **Provider interface:** the agent depends only on the function signature and message format documented at the top of `provider.py`. Switching providers must need only a `.env` change, never a code change. `chat_online_provider()` serves both OpenAI (Responses API) and Claude (Messages API).
+- **Adding a provider:** write a function with that signature, translate to and from the message format, and register it in `PROVIDERS`. Raise `ProviderError` on failure; other exceptions crash the agent. Add its default model to `config.py`, or it falls back to the Ollama one.
 - **Reasoning replay:** online replies are stored verbatim under `raw` and sent back unchanged. Any code that edits earlier messages, the system prompt or the tool list mid-session must also remove `raw` from every message, as `Agent.trim()` does; otherwise Claude returns a 400.
-- **Adding a tool:** write a function in `tools.py` and add it to `TOOLS` with its schema. Raise `ValueError` to report a problem back to the model.
-- **Tool logging:** `run_tool()` reports every call through `log_tool_call()`, which prints a one-line outcome and writes the full arguments and result to `agent.log`. Log calls that are skipped before `run_tool()` the same way.
-- File tools cannot leave `workpad/`. Shell commands only start there and are not sandboxed, which is why `run_command` asks for approval.
-- **Blocking commands:** `guardrail.py` lists forbidden shell patterns. `run_command` checks it before the approval question, so "always" cannot skip it. When adding a rule, check that ordinary commands (`npm install`, `rm -rf node_modules`) still pass.
+- **Tool results:** every tool call in the history needs a matching `tool` message, even if Ctrl+C stopped it. The `finally` block in `handle()` guarantees this.
+- **Adding a tool:** write a function in `tools.py` and add it to `TOOLS` with its schema. Pass every path through `resolve()`. Raise `ValueError` to report a problem back to the model; exceptions other than `ValueError`, `TypeError` and `OSError` crash the agent. `describe()`, used in the terminal and for trimmed history, shows only a `command`, `path` or `query` argument.
+- **Tool logging:** `run_tool()` reports every call through `log_tool_call()`, which prints a one-line outcome and writes the full arguments and result to `agent.log`. Log calls that are skipped before `run_tool()` the same way. `run_tool()` works out a command's status from the text `run_command` returns, so change them together.
+- **Workspace:** `WORKSPACE` in `config.py` is the folder the agent is started from, or `workpad/` when that is this folder. `ROOT` is always this folder; `.env` and `agent.log` stay here. Shell commands only start in the workspace and are not sandboxed, which is why `run_command` asks for approval.
+- **File tools don't ask for approval**, although the workspace may hold the user's own code, so their limits are in code. `resolve()` keeps them inside the workspace and out of any `.env` file the model didn't create, `write_file` doesn't replace a file the model hasn't read or write to a workspace that has files in it before the model has looked there, and `main()` refuses to start in the home folder or above it. Don't leave rules like these to the system prompt: in testing, `qwen3.5:9b` read a `.env` file it was told not to.
+- **Web search:** `search_web()` calls Exa's hosted MCP server as one plain HTTP request, so it works the same with every provider. OpenAI and Claude have built-in search, but Ollama does not. Without `EXA_API_KEY`, Exa refuses many searches (5 of 12 in one test), even when they are far apart, but mostly for a few seconds. So it retries after the waits in `SEARCH_WAITS` instead of leaving a gap between searches, which didn't prevent refusals.
+- **Blocking commands:** `guardrail.py` lists forbidden shell patterns. `run_command` checks it before the approval question, so "always" cannot skip it. Start a pattern with `CMD` to match a program only where it is run, not where its name appears in other text. When adding a rule, check that ordinary commands (`npm install`, `rm -rf node_modules`) still pass, and update the same category under Safety Rules in `prompt.py`.
 
 ## Configuration
 
-`.env` is loaded at startup. `AI_PROVIDER` (`ollama` | `openai` | `anthropic`) selects the adapter and `AI_MODEL` selects the model (defaults per provider are in `config.py`). `AI_CONTEXT_TOKENS` sets the context window (default 16384 for Ollama, 200000 online). Provider-specific variables are `OLLAMA_BASE_URL`, `OPENAI_API_KEY`, and `ANTHROPIC_API_KEY`. The spec also requires a committed `.env.example` documenting all of these.
+`config.py` reads `.env` from this folder at startup, never from the workspace, which may have a `.env` of its own; real environment variables take priority. `AI_PROVIDER` (`ollama` | `openai` | `anthropic`) selects the adapter, `AI_MODEL` the model and `AI_CONTEXT_TOKENS` the context window. Provider-specific variables are `OLLAMA_BASE_URL`, `OPENAI_API_KEY`, and `ANTHROPIC_API_KEY`. `EXA_API_KEY` is optional and raises the limit for web searches.
+
+- The defaults in `config.py` are repeated in `.env.example` and `README.md`; update all three together.
+- `.env` values are deliberately not exported to `os.environ`, because commands the model runs inherit it. Using `load_dotenv()` would expose the API keys to them.
 
 ## Gotchas
 
 - The Ollama adapter uses the native `/api/chat`, not the `openai` SDK. Ollama's `/v1` endpoint ignores `num_ctx` and loaded the model with only 4096 tokens of context.
+- Use `httpx2` for HTTPS requests, not `urllib`. With `urllib`, Python from python.org may be unable to verify certificates, and Exa rejects the request with a 403.
+- To work in another folder, use the installed `coding-agent`, not `uv run --project`. `uv run` puts this project's `.venv` first on `PATH`, so commands the model runs would use the agent's Python instead of the project's.
 - `.gitignore` excludes `*.log`, `lib/`, `build/`, and `dist/`. The spec's demo logs/transcript deliverable needs another extension (e.g. `.md`), and source code should not go in a directory with one of those names.
