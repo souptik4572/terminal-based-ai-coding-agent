@@ -5,7 +5,9 @@ import logging
 import os
 import signal
 import subprocess
+import sys
 import tempfile
+import termios
 import time
 
 import httpx2
@@ -21,9 +23,9 @@ from config import (
     RED,
     RESET,
     ROOT,
-    SEARCH_INTERVAL,
     SEARCH_RESULTS,
     SEARCH_TIMEOUT,
+    SEARCH_WAITS,
     WORKSPACE,
     WORKSPACE_EMPTY,
     log,
@@ -123,6 +125,8 @@ def run_command(command):
     if reason := guardrail.check(command):
         raise ValueError(f"Blocked by guardrail: this command {reason}. Do not try it another way.")
     if not auto_approve:
+        if sys.stdin.isatty():
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)  # drop anything typed before the question
         answer = input("  Run this command? [y]es / [N]o / [a]lways this session: ").strip().lower()
         auto_approve = answer in ("a", "always")
         if not auto_approve and answer not in ("y", "yes"):
@@ -154,38 +158,38 @@ def run_command(command):
     return f"[{status}]\n{text}"
 
 
-SEARCH_URL = "https://mcp.exa.ai/mcp"  # works without a key, for one search at a time
-next_search = 0.0  # earliest time for another search without a key
+SEARCH_URL = "https://mcp.exa.ai/mcp"  # also works without a key
 
 
 def search_web(query):
-    global next_search
     headers = {"Accept": "application/json, text/event-stream"}
     if EXA_API_KEY:
         headers["x-api-key"] = EXA_API_KEY
-    else:
-        time.sleep(max(0, next_search - time.monotonic()))
-        next_search = time.monotonic() + SEARCH_INTERVAL
-    try:
-        response = httpx2.post(SEARCH_URL, headers=headers, timeout=SEARCH_TIMEOUT, json={
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "web_search_exa", "arguments": {
-                "query": query,
-                "objective": "Current official documentation, release notes, code examples and fixes. Prefer the newest.",
-                "numResults": SEARCH_RESULTS,
-            }},
-        })
-        # The reply is an event stream with one event, or plain JSON for some errors. Do not use
-        # splitlines(): it also splits at characters that can occur inside the JSON.
-        data = next((line[5:] for line in response.text.split("\n") if line.startswith("data:")), response.text)
-        reply = json.loads(data)
-        failed = "error" in reply or reply["result"].get("isError")
-        text = reply["error"]["message"] if "error" in reply else reply["result"]["content"][0]["text"]
-    except (httpx2.HTTPError, AttributeError, LookupError, TypeError, ValueError) as e:  # a reply may have any shape
-        raise ValueError(f"the web search failed: {e!r}") from e
-    if failed and "rate limit" in text and not EXA_API_KEY:
-        raise ValueError("the free web search limit is reached. Go on without searching, and tell the user "
-                         f"that a free Exa key, set as EXA_API_KEY in {ENV_FILE}, raises the limit")
+    for wait in SEARCH_WAITS:
+        time.sleep(wait)
+        try:
+            response = httpx2.post(SEARCH_URL, headers=headers, timeout=SEARCH_TIMEOUT, json={
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "web_search_exa", "arguments": {
+                    "query": query,
+                    "objective": "Current official documentation, release notes, code examples and fixes. Prefer the newest.",
+                    "numResults": SEARCH_RESULTS,
+                }},
+            })
+            # The reply is an event stream with one event, or plain JSON for some errors. Do not use
+            # splitlines(): it also splits at characters that can occur inside the JSON.
+            data = next((line[5:] for line in response.text.split("\n") if line.startswith("data:")), response.text)
+            reply = json.loads(data)
+            failed = "error" in reply or reply["result"].get("isError")
+            text = reply["error"]["message"] if "error" in reply else reply["result"]["content"][0]["text"]
+        except (httpx2.HTTPError, AttributeError, LookupError, TypeError, ValueError) as e:  # a reply may have any shape
+            raise ValueError(f"the web search failed: {e!r}") from e
+        refused = failed and "rate limit" in text
+        if not refused:
+            break
+    if refused and not EXA_API_KEY:
+        raise ValueError("the free web search limit is reached. If you go on from memory, tell the user that the result "
+                         f"may be outdated, and that a free Exa key, set as EXA_API_KEY in {ENV_FILE}, raises the limit")
     if failed:
         raise ValueError(f"the web search failed: {text}")
     return text[:MAX_OUTPUT_CHARS]

@@ -37,7 +37,7 @@ MAX_OUTPUT_CHARS = 8000  # per tool result
 COMMAND_TIMEOUT = 300  # seconds
 RESPONSE_TIMEOUT = 600  # seconds of silence; Ollama sends nothing while it builds a tool call
 SEARCH_RESULTS = 3  # about 2600 characters each, so three fit in MAX_OUTPUT_CHARS
-SEARCH_INTERVAL = 10  # seconds between searches without EXA_API_KEY; Exa refuses faster ones
+SEARCH_WAITS = (0, 5, 10, 15)  # seconds before each try; without EXA_API_KEY, Exa often refuses for a few seconds
 SEARCH_TIMEOUT = 30  # seconds
 
 # Every tool call is recorded here in full, whichever folder the agent works in.

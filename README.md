@@ -71,12 +71,14 @@ Each tool call is shown with its outcome:
 | `Ctrl+C`           | Stop the current task, or quit if you are at the `You:` prompt |
 | `exit` or `quit` | Quit                                                             |
 
+Only what you type after `Run this command?` appears counts as your answer.
+
 The agent works in the folder you start it from, with two exceptions:
 
 - In its own folder it uses `workpad/`, which Git ignores, to stay away from its own code and API keys.
 - It doesn't start in your home folder or a folder above it, because it could then read and change all your files.
 
-If the folder is empty, the agent builds a new project directly in it. Otherwise it puts a separate new project in its own subfolder, unless you say something else.
+If the folder is empty, the agent builds a new project directly in it. Otherwise it is told to put a separate new project in its own subfolder, but smaller models don't always do that, so it's safest to name a folder in your request.
 
 The conversation isn't saved when you quit, but the files are, so you can start the agent in the same folder later and continue working on them.
 
@@ -92,7 +94,7 @@ Settings are read at startup from `.env` in the agent's own folder, wherever you
 | `OLLAMA_BASE_URL`   | `http://localhost:11434`              | Ollama server address, without `/v1`  |
 | `OPENAI_API_KEY`    | None                                    | Required for OpenAI                     |
 | `ANTHROPIC_API_KEY` | None                                    | Required for Anthropic                  |
-| `EXA_API_KEY`       | None                                    | Optional, for faster web searches       |
+| `EXA_API_KEY`       | None                                    | Optional, raises the web search limit   |
 
 If `AI_MODEL` isn't set, the agent uses:
 
@@ -115,7 +117,7 @@ With an online provider, usage is billed to your account, and your prompts, the 
 
 ### Web search
 
-The agent searches the web with [Exa](https://exa.ai), whichever provider you use. This works without an account, but Exa then refuses searches that follow each other quickly, so the agent leaves ten seconds between them. For faster searches, create a key at [dashboard.exa.ai](https://dashboard.exa.ai/api-keys) and set it as `EXA_API_KEY` in `.env`.
+The agent searches the web with [Exa](https://exa.ai), whichever provider you use. This works without an account, but Exa then refuses some searches. The agent waits a few seconds and tries again, up to three times. For a higher limit, create a key at [dashboard.exa.ai](https://dashboard.exa.ai/api-keys) and set it as `EXA_API_KEY` in `.env`.
 
 Search queries are sent to Exa, even when the model itself runs locally in Ollama. The agent doesn't ask before it searches, but it shows each query in the terminal.
 
