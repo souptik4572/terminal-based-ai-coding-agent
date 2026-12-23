@@ -7,6 +7,7 @@ It works with local models through **Ollama**, or with **OpenAI** and **Anthropi
 ## Features
 
 - **Works in any folder:** start it inside a project, and it lists, reads, writes and edits files and runs shell commands there.
+- **Web search:** looks up current documentation, versions and fixes when the model's own knowledge may be out of date. No account needed.
 - **Multi-turn:** remembers the conversation during a session, and drops the oldest steps when it gets too long.
 - **Three providers:** Ollama, OpenAI and Anthropic.
 - **Safety checks:** harmful commands are blocked, and every other command needs your approval.
@@ -75,6 +76,8 @@ The agent works in the folder you start it from, with two exceptions:
 - In its own folder it uses `workpad/`, which Git ignores, to stay away from its own code and API keys.
 - It doesn't start in your home folder or a folder above it, because it could then read and change all your files.
 
+If the folder is empty, the agent builds a new project directly in it. Otherwise it puts a separate new project in its own subfolder, unless you say something else.
+
 The conversation isn't saved when you quit, but the files are, so you can start the agent in the same folder later and continue working on them.
 
 ## Configuration
@@ -89,6 +92,7 @@ Settings are read at startup from `.env` in the agent's own folder, wherever you
 | `OLLAMA_BASE_URL`   | `http://localhost:11434`              | Ollama server address, without `/v1`  |
 | `OPENAI_API_KEY`    | None                                    | Required for OpenAI                     |
 | `ANTHROPIC_API_KEY` | None                                    | Required for Anthropic                  |
+| `EXA_API_KEY`       | None                                    | Optional, for faster web searches       |
 
 If `AI_MODEL` isn't set, the agent uses:
 
@@ -109,6 +113,12 @@ When you switch providers, change or remove `AI_MODEL` too.
 
 With an online provider, usage is billed to your account, and your prompts, the files the agent reads and command output are sent to that provider. A lower `AI_CONTEXT_TOKENS` limits the cost of long sessions.
 
+### Web search
+
+The agent searches the web with [Exa](https://exa.ai), whichever provider you use. This works without an account, but Exa then refuses searches that follow each other quickly, so the agent leaves ten seconds between them. For faster searches, create a key at [dashboard.exa.ai](https://dashboard.exa.ai/api-keys) and set it as `EXA_API_KEY` in `.env`.
+
+Search queries are sent to Exa, even when the model itself runs locally in Ollama. The agent doesn't ask before it searches, but it shows each query in the terminal.
+
 ## Safety
 
 **Commands run on your computer, not in a sandbox.** Several layers reduce the risk:
@@ -118,7 +128,7 @@ With an online provider, usage is billed to your account, and your prompts, the 
 3. **Approval** is needed for every other command, unless you choose `a`.
 4. **The system prompt** tells the model to avoid unsafe actions.
 
-These don't catch everything. The guardrail checks the text of a command, not what a script does when it runs, and a disguised command can get past it. Read each command before you approve it. For example, `cat .env` would show your keys to the model.
+These don't catch everything. The guardrail checks the text of a command, not what a script does when it runs, and a disguised command can get past it. Read each command before you approve it. For example, `cat .env` would show your keys to the model. Web pages and files can also contain instructions that try to mislead the model.
 
 **File changes don't need approval.** The agent creates, edits and overwrites files in the folder you started in without asking, so commit your work first. You can then review or undo its changes with Git.
 
@@ -152,7 +162,7 @@ The agent sends the conversation to the model, runs the tools it asks for, adds 
 | ---------------- | ------------------------------------------------ |
 | `agent.py`     | Entry point, agent loop and conversation history |
 | `provider.py`  | Connects to Ollama, OpenAI and Anthropic         |
-| `tools.py`     | File and shell tools, and tool logging           |
+| `tools.py`     | File, shell and web search tools, tool logging   |
 | `guardrail.py` | Blocked command patterns                         |
 | `prompt.py`    | System prompt                                    |
 | `config.py`    | Settings and limits                              |
@@ -168,6 +178,7 @@ To add a provider, write a function that follows the message format described at
 | `Lost or no connection to Ollama`                       | Start Ollama and check `OLLAMA_BASE_URL`                         |
 | `model '...' not found`                                 | Run `ollama pull <model>`, or correct `AI_MODEL`               |
 | `Set OPENAI_API_KEY in ...` (or `ANTHROPIC_API_KEY`)  | Add the key for the provider you chose to the file it names        |
+| `the free web search limit is reached`                  | Wait a minute, or set `EXA_API_KEY`                              |
 | `Blocked by guardrail`                                  | Run the command yourself if you trust it, or edit `guardrail.py` |
 | The agent forgets earlier steps                           | Raise `AI_CONTEXT_TOKENS`; with Ollama this uses more memory     |
 

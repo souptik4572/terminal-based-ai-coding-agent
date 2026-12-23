@@ -8,12 +8,30 @@ import subprocess
 import tempfile
 import time
 
+import httpx2
+
 import guardrail
-from config import COMMAND_TIMEOUT, CYAN, DIM, MAX_OUTPUT_CHARS, RED, RESET, ROOT, WORKSPACE, log
+from config import (
+    COMMAND_TIMEOUT,
+    CYAN,
+    DIM,
+    ENV_FILE,
+    EXA_API_KEY,
+    MAX_OUTPUT_CHARS,
+    RED,
+    RESET,
+    ROOT,
+    SEARCH_INTERVAL,
+    SEARCH_RESULTS,
+    SEARCH_TIMEOUT,
+    WORKSPACE,
+    WORKSPACE_EMPTY,
+    log,
+)
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next"}
 
-# Files the model has read or written in this session. The file tools do not ask
+# Files the model has read or written, and folders it has listed. The file tools do not ask
 # for approval, so they are stricter with the user's other files: see resolve and write_file.
 known_files = set()
 
@@ -35,6 +53,7 @@ def list_files(path="."):
     root = resolve(path)
     if not root.is_dir():
         raise ValueError(f"{path} is not a directory")
+    known_files.add(root)
     lines = []
     for folder, dirs, files in root.walk():
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
@@ -72,6 +91,9 @@ def read_file(path, start_line=1):
 
 def write_file(path, content):
     full = resolve(path)
+    if not known_files and not WORKSPACE_EMPTY:
+        raise ValueError("the workspace already contains files. Call list_files first, and put a separate new "
+                         "project in its own subfolder")
     if full.is_file() and full not in known_files:
         raise ValueError(f"{path} already exists. Read it first, and only replace it if the user wants that")
     full.parent.mkdir(parents=True, exist_ok=True)
@@ -132,6 +154,43 @@ def run_command(command):
     return f"[{status}]\n{text}"
 
 
+SEARCH_URL = "https://mcp.exa.ai/mcp"  # works without a key, for one search at a time
+next_search = 0.0  # earliest time for another search without a key
+
+
+def search_web(query):
+    global next_search
+    headers = {"Accept": "application/json, text/event-stream"}
+    if EXA_API_KEY:
+        headers["x-api-key"] = EXA_API_KEY
+    else:
+        time.sleep(max(0, next_search - time.monotonic()))
+        next_search = time.monotonic() + SEARCH_INTERVAL
+    try:
+        response = httpx2.post(SEARCH_URL, headers=headers, timeout=SEARCH_TIMEOUT, json={
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "web_search_exa", "arguments": {
+                "query": query,
+                "objective": "Current official documentation, release notes, code examples and fixes. Prefer the newest.",
+                "numResults": SEARCH_RESULTS,
+            }},
+        })
+        # The reply is an event stream with one event, or plain JSON for some errors. Do not use
+        # splitlines(): it also splits at characters that can occur inside the JSON.
+        data = next((line[5:] for line in response.text.split("\n") if line.startswith("data:")), response.text)
+        reply = json.loads(data)
+        failed = "error" in reply or reply["result"].get("isError")
+        text = reply["error"]["message"] if "error" in reply else reply["result"]["content"][0]["text"]
+    except (httpx2.HTTPError, AttributeError, LookupError, TypeError, ValueError) as e:  # a reply may have any shape
+        raise ValueError(f"the web search failed: {e!r}") from e
+    if failed and "rate limit" in text and not EXA_API_KEY:
+        raise ValueError("the free web search limit is reached. Go on without searching, and tell the user "
+                         f"that a free Exa key, set as EXA_API_KEY in {ENV_FILE}, raises the limit")
+    if failed:
+        raise ValueError(f"the web search failed: {text}")
+    return text[:MAX_OUTPUT_CHARS]
+
+
 def tool(function, description, required, **properties):
     return function, {"type": "function", "function": {
         "name": function.__name__,
@@ -153,12 +212,18 @@ TOOLS = {function.__name__: (function, schema) for function, schema in [
          "use 'cd subfolder && ...'. There is no keyboard input, so pass flags such as --yes. Start servers in "
          f"the background with '&'. Commands are killed after {COMMAND_TIMEOUT} seconds.",
          ["command"], command=STRING),
+    tool(search_web,
+         "Search the web for current documentation, versions, setup steps and fixes for errors. Call this before you "
+         "install or set up a library, because the steps you remember may be outdated. Returns extracts from the best "
+         "pages. Describe what you need in a full sentence. Never include private code or data.",
+         ["query"], query=STRING),
 ]}
 
 
 def describe(call):
     arguments = call["function"]["arguments"]
-    return f"{call['function']['name']} {arguments.get('command') or arguments.get('path') or ''}".strip()
+    main = arguments.get("command") or arguments.get("path") or arguments.get("query") or ""
+    return f"{call['function']['name']} {main}".strip()
 
 
 def log_tool_call(call, status, result, seconds=0.0):

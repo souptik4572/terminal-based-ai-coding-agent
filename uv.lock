@@ -347,6 +347,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
+    { name = "httpx2" },
     { name = "openai" },
     { name = "python-dotenv" },
 ]
@@ -354,6 +355,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=2.24.0" },
+    { name = "httpx2", specifier = ">=2.18.1" },
     { name = "openai", specifier = ">=3.74.1" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
 ]
