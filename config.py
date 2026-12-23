@@ -7,11 +7,17 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parent
-WORKPAD = ROOT / "workpad"
+ENV_FILE = ROOT / ".env"
+
+# The agent works in the folder it is started from. In its own folder it uses
+# workpad/ instead, so the model cannot read the API keys or change the agent.
+WORKSPACE = Path.cwd()
+if WORKSPACE.samefile(ROOT):
+    WORKSPACE = ROOT / "workpad"
 
 # Real environment variables win over .env. The values are deliberately not
 # exported to os.environ, so commands the model runs cannot see API keys.
-CONFIG = {**dotenv_values(ROOT / ".env"), **os.environ}
+CONFIG = {**dotenv_values(ENV_FILE), **os.environ}
 
 AI_PROVIDER = CONFIG.get("AI_PROVIDER") or "ollama"
 AI_MODEL = CONFIG.get("AI_MODEL") or {
@@ -29,13 +35,17 @@ MAX_OUTPUT_CHARS = 8000  # per tool result
 COMMAND_TIMEOUT = 300  # seconds
 RESPONSE_TIMEOUT = 600  # seconds of silence; Ollama sends nothing while it builds a tool call
 
-# Every tool call is recorded here in full. Git ignores *.log files.
+# Every tool call is recorded here in full, whichever folder the agent works in.
+# Git ignores *.log files.
 LOG_FILE = ROOT / "agent.log"
 log = logging.getLogger("agent")
 log.setLevel(logging.INFO)
 log.propagate = False
 _handler = logging.FileHandler(LOG_FILE, encoding="utf-8", delay=True)
-_handler.setFormatter(logging.Formatter(f"%(asctime)s %(levelname)s {AI_PROVIDER}/{AI_MODEL} %(message)s"))
+_handler.setFormatter(logging.Formatter(
+    f"%(asctime)s %(levelname)s {AI_PROVIDER}/{AI_MODEL} %(workspace)s %(message)s",
+    defaults={"workspace": WORKSPACE},  # kept out of the f-string because a path may contain %
+))
 log.addHandler(_handler)
 
 # Terminal colours

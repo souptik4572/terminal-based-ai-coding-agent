@@ -9,15 +9,25 @@ import tempfile
 import time
 
 import guardrail
-from config import COMMAND_TIMEOUT, CYAN, DIM, MAX_OUTPUT_CHARS, RED, RESET, ROOT, WORKPAD, log
+from config import COMMAND_TIMEOUT, CYAN, DIM, MAX_OUTPUT_CHARS, RED, RESET, ROOT, WORKSPACE, log
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next"}
 
+# Files the model has read or written in this session. The file tools do not ask
+# for approval, so they are stricter with the user's other files: see resolve and write_file.
+known_files = set()
+
 
 def resolve(path):
-    full = (WORKPAD / path).resolve()
-    if not full.is_relative_to(WORKPAD):
+    full = (WORKSPACE / path).resolve()
+    if not full.is_relative_to(WORKSPACE):
         raise ValueError(f"{path} is outside the workspace")
+    name = full.name.lower()
+    is_env = name.startswith(".env") or name.endswith(".env")
+    is_template = name.endswith((".example", ".sample", ".template"))
+    if is_env and not is_template and full.exists() and full not in known_files:
+        raise ValueError(f"{path} may hold the user's real keys, so you cannot read or change it. "
+                         "Find the variable names in .env.example or the code, and tell the user what to add")
     return full
 
 
@@ -28,19 +38,24 @@ def list_files(path="."):
     lines = []
     for folder, dirs, files in root.walk():
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
-        relative = folder.relative_to(WORKPAD)
+        relative = folder.relative_to(WORKSPACE)
         lines += [str(relative / f) for f in sorted(files)]
         if not dirs and not files:
             lines.append(f"{relative}/ (empty)")
     text = "\n".join(lines)
     if len(text) > MAX_OUTPUT_CHARS:
-        text = text[:MAX_OUTPUT_CHARS] + "\n[truncated: list a subfolder to see more]"
+        # Show a single level instead, so the model still learns about every subfolder.
+        entries = sorted(entry for entry in root.iterdir() if entry.name not in SKIP_DIRS)
+        text = "\n".join(f"{e.relative_to(WORKSPACE)}{'/' if e.is_dir() else ''}" for e in entries)
+        text = text[:MAX_OUTPUT_CHARS] + "\n[too many files to show at once: list a subfolder to see what is in it]"
     return text
 
 
 def read_file(path, start_line=1):
+    full = resolve(path)
     start = max(int(start_line), 1)
-    lines = resolve(path).read_text().splitlines(keepends=True)[start - 1:]
+    lines = full.read_text().splitlines(keepends=True)[start - 1:]
+    known_files.add(full)
     shown, size = 0, 0
     for line in lines:
         if shown and size + len(line) > MAX_OUTPUT_CHARS:
@@ -57,18 +72,23 @@ def read_file(path, start_line=1):
 
 def write_file(path, content):
     full = resolve(path)
+    if full.is_file() and full not in known_files:
+        raise ValueError(f"{path} already exists. Read it first, and only replace it if the user wants that")
     full.parent.mkdir(parents=True, exist_ok=True)
     full.write_text(content)
+    known_files.add(full)
     return f"Wrote {path} ({len(content.splitlines())} lines)"
 
 
 def edit_file(path, old_text, new_text):
     full = resolve(path)
-    text = full.read_text()
+    text = full.read_text(newline="")  # keep Windows line endings, which read_file shows as \n
+    if "\r\n" in text:
+        old_text, new_text = old_text.replace("\n", "\r\n"), new_text.replace("\n", "\r\n")
     count = text.count(old_text) if old_text else 0
     if count != 1:
         raise ValueError(f"old_text must occur exactly once in {path}, but it occurs {count} times")
-    full.write_text(text.replace(old_text, new_text))
+    full.write_text(text.replace(old_text, new_text), newline="")
     return f"Edited {path}"
 
 
@@ -92,7 +112,7 @@ def run_command(command):
     # running in the background still returns.
     with tempfile.TemporaryFile() as output:
         process = subprocess.Popen(
-            command, shell=True, cwd=WORKPAD, env=env, start_new_session=True,
+            command, shell=True, cwd=WORKSPACE, env=env, start_new_session=True,
             stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
         )
         try:
@@ -124,13 +144,13 @@ STRING = {"type": "string"}
 TOOLS = {function.__name__: (function, schema) for function, schema in [
     tool(list_files, "List all files under a folder, recursively.", [], path=STRING),
     tool(read_file, "Read a text file.", ["path"], path=STRING, start_line={"type": "integer"}),
-    tool(write_file, "Create or overwrite a file. Parent folders are created automatically.",
+    tool(write_file, "Create a file, or overwrite one you have read. Parent folders are created automatically.",
          ["path", "content"], path=STRING, content=STRING),
     tool(edit_file, "Replace one exact piece of text in a file. old_text must match exactly once.",
          ["path", "old_text", "new_text"], path=STRING, old_text=STRING, new_text=STRING),
     tool(run_command,
-         "Run a shell command and return its output. Every call starts in the workspace folder, so use "
-         "'cd project && ...'. There is no keyboard input, so pass flags such as --yes. Start servers in "
+         "Run a shell command and return its output. Every call starts in the workspace folder; for a subfolder, "
+         "use 'cd subfolder && ...'. There is no keyboard input, so pass flags such as --yes. Start servers in "
          f"the background with '&'. Commands are killed after {COMMAND_TIMEOUT} seconds.",
          ["command"], command=STRING),
 ]}

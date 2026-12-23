@@ -1,9 +1,10 @@
-"""Terminal-based AI coding agent. Run with: uv run agent.py"""
+"""Terminal-based AI coding agent. Run with: coding-agent, in the folder to work in"""
 
 import json
 import readline  # noqa: F401  (gives input() line editing and history)
+from pathlib import Path
 
-from config import AI_MODEL, AI_PROVIDER, CONTEXT_TOKENS, LOG_FILE, MAX_STEPS, RED, RESET, WORKPAD
+from config import AI_MODEL, AI_PROVIDER, CONTEXT_TOKENS, LOG_FILE, MAX_STEPS, RED, RESET, WORKSPACE
 from prompt import SYSTEM_PROMPT
 from provider import PROVIDERS, ProviderError
 from tools import TOOLS, describe, log_tool_call, run_tool
@@ -86,9 +87,12 @@ class Agent:
 def main():
     if AI_PROVIDER not in PROVIDERS:
         raise SystemExit(f"Unsupported AI_PROVIDER '{AI_PROVIDER}'. Available: {', '.join(PROVIDERS)}")
-    WORKPAD.mkdir(exist_ok=True)
+    # The file tools do not ask for approval, so keep them away from SSH keys, shell profiles and so on.
+    if Path.home().resolve().is_relative_to(WORKSPACE):
+        raise SystemExit(f"Start the agent in a project folder. {WORKSPACE} contains your whole home folder.")
+    WORKSPACE.mkdir(exist_ok=True)
     agent = Agent(PROVIDERS[AI_PROVIDER])
-    print(f"Coding agent using {AI_PROVIDER}/{AI_MODEL} in {WORKPAD}")
+    print(f"Coding agent using {AI_PROVIDER}/{AI_MODEL} in {WORKSPACE}")
     print(f"Tool calls are logged to {LOG_FILE}")
     print("Ctrl+C stops the current task. Type 'exit' to quit.")
     while True:

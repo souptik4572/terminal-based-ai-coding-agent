@@ -28,6 +28,7 @@ from config import (
     ANTHROPIC_API_KEY,
     CONTEXT_TOKENS,
     DIM,
+    ENV_FILE,
     MAX_REPLY_TOKENS,
     OLLAMA_BASE_URL,
     OPENAI_API_KEY,
@@ -91,7 +92,7 @@ def chat_online_provider(messages, tools):
     else:
         call, api_key = call_openai, OPENAI_API_KEY
     if not api_key:
-        raise ProviderError(f"Set {AI_PROVIDER.upper()}_API_KEY in .env to use {AI_PROVIDER}.")
+        raise ProviderError(f"Set {AI_PROVIDER.upper()}_API_KEY in {ENV_FILE} to use {AI_PROVIDER}.")
     print(f"{DIM}Waiting for {AI_MODEL}...{RESET}")
     try:
         message, cut_off = call(messages, tools)
